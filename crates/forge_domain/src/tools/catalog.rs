@@ -1230,6 +1230,34 @@ mod tests {
     use crate::{ToolCatalog, ToolKind, ToolName};
 
     #[test]
+    fn test_tool_descriptions_within_1024_chars() {
+        // Ratchet: legacy tools may not grow past their current length; new
+        // tools must stay within 1024 chars.
+        let legacy = [
+            ("read", 1565),
+            ("sem_search", 1952),
+            ("patch", 1137),
+            ("multi_patch", 2437),
+            ("shell", 4001),
+            ("todo_write", 10144),
+            ("task", 4649),
+        ];
+        let actual: Vec<_> = ToolCatalog::iter()
+            .map(|t| t.definition())
+            .filter(|d| {
+                let limit = legacy
+                    .iter()
+                    .find(|(n, _)| *n == d.name.as_str())
+                    .map_or(1024, |(_, l)| *l);
+                d.description.chars().count() > limit
+            })
+            .map(|d| (d.name.to_string(), d.description.chars().count()))
+            .collect();
+        let expected: Vec<(String, usize)> = vec![];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
     fn test_tool_definition() {
         let actual = ToolKind::Remove.name();
         let expected = ToolName::new("remove");
