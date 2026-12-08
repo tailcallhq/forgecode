@@ -13,7 +13,6 @@ This document contains guidelines and best practices for AI agents working with 
 - All tests should be written in three discrete steps:
 
   ```rust,ignore
-  use pretty_assertions::assert_eq; // Always use pretty assertions
 
   fn test_foo() {
       let setup = ...; // Instantiate a fixture or setup for the test
@@ -23,7 +22,6 @@ This document contains guidelines and best practices for AI agents working with 
   }
   ```
 
-- Use `pretty_assertions` for better error messages.
 
 - Use fixtures to create test data.
 
@@ -135,7 +133,6 @@ Services should follow clean architecture principles and maintain clear separati
 - **No service-to-service dependencies**: Services should never depend on other services directly
 - **Infrastructure dependency**: Services should depend only on infrastructure abstractions when needed
 - **Single type parameter**: Services should take at most one generic type parameter for infrastructure
-- **No trait objects**: Avoid `Box<dyn ...>` - use concrete types and generics instead
 - **Constructor pattern**: Implement `new()` without type bounds - apply bounds only on methods that need them
 - **Compose dependencies**: Use the `+` operator to combine multiple infrastructure traits into a single bound
 - **Arc<T> for infrastructure**: Store infrastructure as `Arc<T>` for cheap cloning and shared ownership
@@ -226,7 +223,6 @@ pub struct BadUserService<R, E> {
 
 // BAD: Using trait objects
 pub struct BadUserService {
-    repository: Box<dyn UserRepository>, // Avoid Box<dyn>
 }
 
 // BAD: Multiple infrastructure dependencies with separate type parameters
