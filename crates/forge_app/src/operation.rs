@@ -1,5 +1,4 @@
 use std::cmp::min;
-
 use std::path::{Path, PathBuf};
 
 use console::strip_ansi_codes;
