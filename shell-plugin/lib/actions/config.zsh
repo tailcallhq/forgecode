@@ -80,35 +80,6 @@ function _forge_action_suggest_model() {
     fi
 }
 
-# Action handler: Sync workspace for codebase search
-function _forge_action_sync() {
-    echo
-    # Use _forge_exec_interactive so that the consent prompt (and any other
-    # interactive prompts) can access /dev/tty even though ZLE owns the
-    # terminal's stdin/stdout pipes.
-    # --init initializes the workspace first if it has not been set up yet
-    _forge_exec_interactive workspace sync --init
-}
-
-# Action handler: inits workspace for codebase search
-function _forge_action_sync_init() {
-    echo
-    # Use _forge_exec_interactive so that the consent prompt can access /dev/tty
-    _forge_exec_interactive workspace init
-}
-
-# Action handler: Show sync status of workspace files
-function _forge_action_sync_status() {
-    echo
-    _forge_exec workspace status "."
-}
-
-# Action handler: Show workspace info with sync details
-function _forge_action_sync_info() {
-    echo
-    _forge_exec workspace info "."
-}
-
 # Action handler: Select model for the current session only.
 # Sets _FORGE_SESSION_MODEL and _FORGE_SESSION_PROVIDER in the shell environment
 # so that every subsequent forge invocation uses those values via --model /

@@ -178,15 +178,8 @@ pub struct ForgeConfig {
     /// Maximum number of conversations shown in the conversation list.
     #[serde(default)]
     pub max_conversations: usize,
-    /// Maximum number of candidate results returned from the initial semantic
-    /// search vector query.
-    #[serde(default)]
-    pub max_sem_search_results: usize,
-    /// Number of top results retained after re-ranking in semantic search.
-    #[serde(default)]
-    pub sem_search_top_k: usize,
-    /// Base URL of the Forge services API used for semantic search and
-    /// indexing.
+    /// Base URL of the Forge services gRPC API (syntax validation, fuzzy
+    /// search).
     #[serde(default)]
     #[dummy(expr = "\"https://api.forgecode.dev/api\".to_string()")]
     pub services_url: String,

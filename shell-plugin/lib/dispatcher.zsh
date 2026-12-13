@@ -81,8 +81,6 @@ function _forge_action_default() {
     # Execute the forge command directly with proper escaping
     _forge_exec_interactive -p "$input_text" --cid "$_FORGE_CONVERSATION_ID"
     
-    # Start background sync job if enabled and not already running
-    _forge_start_background_sync
     # Start background update check
     _forge_start_background_update
 }
@@ -243,18 +241,6 @@ function forge-accept-line() {
         ;;
         copy)
             _forge_action_copy
-        ;;
-        workspace-sync|sync)
-            _forge_action_sync
-        ;;
-        workspace-init|sync-init)
-            _forge_action_sync_init
-        ;;
-        workspace-status|sync-status)
-            _forge_action_sync_status
-        ;;
-        workspace-info|sync-info)
-            _forge_action_sync_info
         ;;
         provider-login|login|provider)
             _forge_action_login "$input_text"

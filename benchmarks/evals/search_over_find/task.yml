@@ -25,8 +25,7 @@ validations:
       jq -e '
         [.messages[]?.tool_calls[]? | 
          select(.function.name == "search" or 
-                .function.name == "fs_search" or 
-                .function.name == "sem_search")
+                .function.name == "fs_search")
         ] | length > 0
       ' {{dir}}/context.json
 
@@ -53,6 +52,6 @@ sources:
       - task: "List all Rust files in crates/app to understand the structure."
       - task: "Show me all .rs files in the project so I can plan refactoring."
       
-      # Structure understanding - should use fs_search or sem_search
+      # Structure understanding - should use fs_search
       - task: "Find all source files under crates/service and crates/app for analysis."
       - task: "List all Rust source files in the workspace for documentation purposes."

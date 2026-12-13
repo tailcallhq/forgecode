@@ -32,7 +32,6 @@
   - [Session & Configuration](#session--configuration)
   - [Skills](#skills)
   - [Customizing Agent Behavior](#customizing-agent-behavior)
-  - [Semantic Search (Workspace)](#semantic-search-workspace)
   - [Quick Reference: All `:` Commands](#quick-reference-all--commands)
 - [Command-Line Options](#command-line-options)
 - [Advanced Configuration](#advanced-configuration)
@@ -359,17 +358,6 @@ Project-local skills override global ones, which override built-in ones. To scaf
 
 **Custom commands:** Place YAML files in `.forge/commands/` (project) or `~/forge/commands/` (global) to define shortcut commands available via `:commandname`. Commands can also be defined inline in `forge.yaml` under the `commands:` key.
 
-### Semantic Search (Workspace)
-
-```zsh
-:sync                     # Index your codebase for semantic search
-:workspace-init           # Initialize workspace for indexing
-:workspace-status         # Show indexing status
-:workspace-info           # Show workspace details
-```
-
-After running `:sync`, the AI can search your codebase by meaning rather than exact text matches. Indexing sends file content to the workspace server, which defaults to `https://api.forgecode.dev`. Set `FORGE_WORKSPACE_SERVER_URL` to override this if self-hosting.
-
 ### Quick Reference: All `:` Commands
 
 
@@ -398,7 +386,6 @@ After running `:sync`, the AI can search your codebase by meaning rather than ex
 | `:reasoning-effort <lvl>` | `:re` | Set reasoning effort for session |
 | `:config-reload` | `:cr` | Reset session overrides to global config |
 | `:info` | `:i` | Show session info |
-| `:sync` | `:workspace-sync` | Index codebase for semantic search |
 | `:tools` | `:t` | List available tools |
 | `:skill` | | List available skills |
 | `:login` | `:provider-login` | Login to a provider |
@@ -458,12 +445,6 @@ forge list provider                      # List supported providers
 # Models & agents
 forge list model                         # List available models
 forge list agent                         # List available agents
-
-# Workspace / semantic search
-forge workspace sync                     # Index current directory for semantic search
-forge workspace init                     # Initialize workspace
-forge workspace status                   # Show indexing status
-forge workspace query <text>             # Query the semantic index
 
 # MCP servers
 forge mcp list                           # List configured MCP servers
@@ -840,7 +821,6 @@ Override default API endpoints and provider/model settings:
 ```bash
 # .env
 FORGE_API_URL=https://api.forgecode.dev  # Custom Forge API URL (default: https://api.forgecode.dev)
-FORGE_WORKSPACE_SERVER_URL=http://localhost:8080  # URL for the indexing server (default: https://api.forgecode.dev/)
 ```
 
 </details>
@@ -907,19 +887,6 @@ FORGE_MAX_LINE_LENGTH=2000             # Maximum characters per line for file re
 FORGE_STDOUT_MAX_LINE_LENGTH=2000      # Maximum characters per line for shell output (default: 2000)
 SHELL=/bin/zsh                         # Shell to use for command execution (Unix/Linux/macOS)
 COMSPEC=cmd.exe                        # Command processor to use (Windows)
-```
-
-</details>
-
-<details>
-<summary><strong>Semantic Search Configuration</strong></summary>
-
-Configure semantic search behavior for code understanding:
-
-```bash
-# .env
-FORGE_SEM_SEARCH_LIMIT=200            # Maximum number of results to return from initial vector search (default: 200)
-FORGE_SEM_SEARCH_TOP_K=20             # Top-k parameter for relevance filtering during semantic search (default: 20)
 ```
 
 </details>

@@ -21,7 +21,6 @@ mod orch;
 #[cfg(test)]
 mod orch_spec;
 pub mod retry;
-mod search_dedup;
 mod services;
 mod set_conversation_id;
 pub mod system_prompt;
@@ -37,7 +36,6 @@ mod user;
 pub mod user_prompt;
 pub mod utils;
 mod walker;
-mod workspace_status;
 
 pub use agent::*;
 pub use agent_provider_resolver::*;
@@ -54,7 +52,6 @@ pub use tool_resolver::*;
 pub use user::*;
 pub use utils::{compute_hash, is_binary_content_type};
 pub use walker::*;
-pub use workspace_status::*;
 pub mod domain {
     pub use forge_domain::*;
 }

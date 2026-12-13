@@ -207,45 +207,8 @@ pub trait API: Sync + Send {
     /// Remove provider credentials (logout)
     async fn remove_provider(&self, provider_id: &ProviderId) -> Result<()>;
 
-    /// Sync a workspace directory for semantic search
-    async fn sync_workspace(
-        &self,
-        path: PathBuf,
-    ) -> Result<MpscStream<Result<forge_domain::SyncProgress>>>;
-
-    /// Query the indexed workspace
-    async fn query_workspace(
-        &self,
-        path: PathBuf,
-        params: forge_domain::SearchParams<'_>,
-    ) -> Result<Vec<forge_domain::Node>>;
-
-    /// List all workspaces
-    async fn list_workspaces(&self) -> Result<Vec<forge_domain::WorkspaceInfo>>;
-
-    /// Get workspace information for a specific path
-    async fn get_workspace_info(
-        &self,
-        path: PathBuf,
-    ) -> Result<Option<forge_domain::WorkspaceInfo>>;
-
-    /// Delete one or more workspaces in parallel
-    async fn delete_workspaces(&self, workspace_ids: Vec<forge_domain::WorkspaceId>) -> Result<()>;
-
-    /// Get sync status for all files in workspace
-    async fn get_workspace_status(&self, path: PathBuf) -> Result<Vec<forge_domain::FileStatus>>;
-
     /// Hydrates the gRPC channel
     fn hydrate_channel(&self) -> Result<()>;
-
-    /// Check if authentication credentials exist
-    async fn is_authenticated(&self) -> Result<bool>;
-
-    /// Create new authentication credentials
-    async fn create_auth_credentials(&self) -> Result<forge_domain::WorkspaceAuth>;
-
-    /// Initialize a new empty workspace
-    async fn init_workspace(&self, path: PathBuf) -> Result<forge_domain::WorkspaceId>;
 
     /// Migrate environment variable-based credentials to file-based
     /// credentials. This is a one-time migration that runs only if the

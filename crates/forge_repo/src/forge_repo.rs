@@ -24,7 +24,6 @@ use reqwest::header::HeaderMap;
 use url::Url;
 
 use crate::agent::ForgeAgentRepository;
-use crate::context_engine::ForgeContextEngineRepository;
 use crate::conversation::ConversationRepositoryImpl;
 use crate::database::{DatabasePool, PoolConfig};
 use crate::fs_snap::ForgeFileSnapshotService;
@@ -45,7 +44,6 @@ pub struct ForgeRepo<F> {
     mcp_cache_repository: Arc<CacacheStorage>,
     provider_repository: Arc<ForgeProviderRepository<F>>,
     chat_repository: Arc<ForgeChatRepository<F>>,
-    codebase_repo: Arc<ForgeContextEngineRepository<F>>,
     agent_repository: Arc<ForgeAgentRepository<F>>,
     skill_repository: Arc<ForgeSkillRepository<F>>,
     validation_repository: Arc<ForgeValidationRepository<F>>,
@@ -78,7 +76,6 @@ impl<
         let provider_repository = Arc::new(ForgeProviderRepository::new(infra.clone()));
         let chat_repository = Arc::new(ForgeChatRepository::new(infra.clone()));
 
-        let codebase_repo = Arc::new(ForgeContextEngineRepository::new(infra.clone()));
         let agent_repository = Arc::new(ForgeAgentRepository::new(infra.clone()));
         let skill_repository = Arc::new(ForgeSkillRepository::new(infra.clone()));
         let validation_repository = Arc::new(ForgeValidationRepository::new(infra.clone()));
@@ -90,7 +87,6 @@ impl<
             mcp_cache_repository,
             provider_repository,
             chat_repository,
-            codebase_repo,
             agent_repository,
             skill_repository,
             validation_repository,
@@ -520,84 +516,6 @@ impl<F: StrategyFactory> StrategyFactory for ForgeRepo<F> {
     ) -> anyhow::Result<Self::Strategy> {
         self.infra
             .create_auth_strategy(provider_id, auth_method, required_params)
-    }
-}
-
-#[async_trait::async_trait]
-impl<F: GrpcInfra + Send + Sync> forge_domain::WorkspaceIndexRepository for ForgeRepo<F> {
-    async fn authenticate(&self) -> anyhow::Result<forge_domain::WorkspaceAuth> {
-        self.codebase_repo.authenticate().await
-    }
-
-    async fn create_workspace(
-        &self,
-        working_dir: &std::path::Path,
-        auth_token: &forge_domain::ApiKey,
-    ) -> anyhow::Result<forge_domain::WorkspaceId> {
-        self.codebase_repo
-            .create_workspace(working_dir, auth_token)
-            .await
-    }
-
-    async fn upload_files(
-        &self,
-        upload: &forge_domain::FileUpload,
-        auth_token: &forge_domain::ApiKey,
-    ) -> anyhow::Result<forge_domain::FileUploadInfo> {
-        self.codebase_repo.upload_files(upload, auth_token).await
-    }
-
-    async fn search(
-        &self,
-        query: &forge_domain::CodeSearchQuery<'_>,
-        auth_token: &forge_domain::ApiKey,
-    ) -> anyhow::Result<Vec<forge_domain::Node>> {
-        self.codebase_repo.search(query, auth_token).await
-    }
-
-    async fn list_workspaces(
-        &self,
-        auth_token: &forge_domain::ApiKey,
-    ) -> anyhow::Result<Vec<forge_domain::WorkspaceInfo>> {
-        self.codebase_repo.list_workspaces(auth_token).await
-    }
-
-    async fn get_workspace(
-        &self,
-        workspace_id: &forge_domain::WorkspaceId,
-        auth_token: &forge_domain::ApiKey,
-    ) -> anyhow::Result<Option<forge_domain::WorkspaceInfo>> {
-        self.codebase_repo
-            .get_workspace(workspace_id, auth_token)
-            .await
-    }
-
-    async fn list_workspace_files(
-        &self,
-        workspace: &forge_domain::WorkspaceFiles,
-        auth_token: &forge_domain::ApiKey,
-    ) -> anyhow::Result<Vec<forge_domain::FileHash>> {
-        self.codebase_repo
-            .list_workspace_files(workspace, auth_token)
-            .await
-    }
-
-    async fn delete_files(
-        &self,
-        deletion: &forge_domain::FileDeletion,
-        auth_token: &forge_domain::ApiKey,
-    ) -> anyhow::Result<()> {
-        self.codebase_repo.delete_files(deletion, auth_token).await
-    }
-
-    async fn delete_workspace(
-        &self,
-        workspace_id: &forge_domain::WorkspaceId,
-        auth_token: &forge_domain::ApiKey,
-    ) -> anyhow::Result<()> {
-        self.codebase_repo
-            .delete_workspace(workspace_id, auth_token)
-            .await
     }
 }
 

@@ -103,20 +103,6 @@ impl Porcelain {
         })
     }
 
-    pub fn swap_cols(self, col1: usize, col2: usize) -> Self {
-        Porcelain(
-            self.0
-                .into_iter()
-                .map(|mut row| {
-                    if row.len() > col1.max(col2) {
-                        row.swap(col1, col2);
-                    }
-                    row
-                })
-                .collect(),
-        )
-    }
-
     /// Sorts rows based on multiple columns
     ///
     /// Preserves the header row (first row) and sorts all subsequent rows.
@@ -252,41 +238,6 @@ impl Porcelain {
                 .iter()
                 .map(|col| col.as_ref().map(|s| s.to_uppercase()))
                 .collect();
-        }
-
-        Porcelain(rows)
-    }
-
-    /// Sets the headers (first row) of the Porcelain structure
-    ///
-    /// Replaces the first row with the provided headers. If the Porcelain is
-    /// empty, creates a new header row. If an empty iterator is provided,
-    /// returns self unchanged.
-    ///
-    /// # Arguments
-    /// * `headers` - An iterator of header names to set
-    pub fn set_headers<I, S>(self, headers: I) -> Self
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        let new_headers: Vec<Option<String>> =
-            headers.into_iter().map(|h| Some(h.into())).collect();
-
-        if new_headers.is_empty() {
-            return self;
-        }
-
-        let mut rows = self.0;
-
-        if rows.is_empty() {
-            // If Porcelain is empty, just add the headers
-            rows.push(new_headers);
-        } else {
-            // Replace the first row with new headers
-            if let Some(first) = rows.first_mut() {
-                *first = new_headers;
-            }
         }
 
         Porcelain(rows)
@@ -695,31 +646,6 @@ mod tests {
         let fixture = Porcelain(vec![vec![Some("héllo world".into())]]); // 11 chars
         let actual = fixture.truncate(0, 8).into_rows();
         let expected = vec![vec![Some("héllo wo...".into())]]; // 8 chars kept + "..."
-        assert_eq!(actual, expected)
-    }
-
-    #[test]
-    fn test_swap_cols() {
-        let info = Porcelain(vec![
-            vec![
-                Some("user1".into()),
-                Some("Alice".into()),
-                Some("30".into()),
-            ],
-            vec![Some("user2".into()), Some("Bob".into()), Some("25".into())],
-        ]);
-
-        let actual = info.swap_cols(0, 1).into_rows();
-
-        let expected = vec![
-            vec![
-                Some("Alice".into()),
-                Some("user1".into()),
-                Some("30".into()),
-            ],
-            vec![Some("Bob".into()), Some("user2".into()), Some("25".into())],
-        ];
-
         assert_eq!(actual, expected)
     }
 
@@ -1156,94 +1082,6 @@ mod tests {
             vec![Some("HEADER".into()), Some("COL1".into())],
             vec![Some("a".into()), Some("value".into())],
             vec![Some("z".into()), Some("value".into())],
-        ];
-
-        assert_eq!(actual, expected)
-    }
-
-    #[test]
-    fn test_set_headers_basic() {
-        let fixture = Porcelain(vec![
-            vec![Some("old1".into()), Some("old2".into())],
-            vec![Some("data1".into()), Some("data2".into())],
-        ]);
-
-        let actual = fixture.set_headers(vec!["new1", "new2"]).into_rows();
-
-        let expected = vec![
-            vec![Some("new1".into()), Some("new2".into())],
-            vec![Some("data1".into()), Some("data2".into())],
-        ];
-
-        assert_eq!(actual, expected)
-    }
-
-    #[test]
-    fn test_set_headers_empty_porcelain() {
-        let fixture = Porcelain::new();
-
-        let actual = fixture.set_headers(vec!["header1", "header2"]).into_rows();
-
-        let expected = vec![vec![Some("header1".into()), Some("header2".into())]];
-
-        assert_eq!(actual, expected)
-    }
-
-    #[test]
-    fn test_set_headers_different_count() {
-        let fixture = Porcelain(vec![
-            vec![
-                Some("old1".into()),
-                Some("old2".into()),
-                Some("old3".into()),
-            ],
-            vec![
-                Some("data1".into()),
-                Some("data2".into()),
-                Some("data3".into()),
-            ],
-        ]);
-
-        let actual = fixture.set_headers(vec!["new1", "new2"]).into_rows();
-
-        let expected = vec![
-            vec![Some("new1".into()), Some("new2".into())],
-            vec![
-                Some("data1".into()),
-                Some("data2".into()),
-                Some("data3".into()),
-            ],
-        ];
-
-        assert_eq!(actual, expected)
-    }
-
-    #[test]
-    fn test_set_headers_empty_headers() {
-        let fixture = Porcelain(vec![
-            vec![Some("old1".into()), Some("old2".into())],
-            vec![Some("data1".into()), Some("data2".into())],
-        ]);
-
-        let actual = fixture.set_headers(Vec::<String>::new()).into_rows();
-
-        let expected = vec![
-            vec![Some("old1".into()), Some("old2".into())],
-            vec![Some("data1".into()), Some("data2".into())],
-        ];
-
-        assert_eq!(actual, expected)
-    }
-
-    #[test]
-    fn test_set_headers_with_string_refs() {
-        let fixture = Porcelain(vec![vec![Some("old".into())], vec![Some("data".into())]]);
-
-        let actual = fixture.set_headers(["ID", "Name", "Age"]).into_rows();
-
-        let expected = vec![
-            vec![Some("ID".into()), Some("Name".into()), Some("Age".into())],
-            vec![Some("data".into())],
         ];
 
         assert_eq!(actual, expected)

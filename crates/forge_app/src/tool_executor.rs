@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::anyhow;
-use forge_domain::{CodebaseQueryResult, ToolCallContext, ToolCatalog, ToolOutput};
+use forge_domain::{ToolCallContext, ToolCatalog, ToolOutput};
 
 use crate::fmt::content::FormatContent;
 use crate::operation::{TempContentFiles, ToolOperation};
@@ -11,7 +11,6 @@ use crate::{
     AgentRegistry, ConversationService, EnvironmentInfra, FollowUpService, FsPatchService,
     FsReadService, FsRemoveService, FsSearchService, FsUndoService, FsWriteService,
     ImageReadService, NetFetchService, PlanCreateService, ProviderService, SkillFetchService,
-    WorkspaceService,
 };
 
 pub struct ToolExecutor<S> {
@@ -23,7 +22,6 @@ impl<
         + ImageReadService
         + FsWriteService
         + FsSearchService
-        + WorkspaceService
         + NetFetchService
         + FsRemoveService
         + FsPatchService
@@ -191,48 +189,6 @@ impl<
                 }
                 let output = self.services.search(params).await?;
                 (input, output).into()
-            }
-            ToolCatalog::SemSearch(input) => {
-                let config = self.services.get_config()?;
-                let env = self.services.get_environment();
-                let services = self.services.clone();
-                let cwd = env.cwd.clone();
-                let limit = config.max_sem_search_results;
-                let top_k = config.sem_search_top_k as u32;
-                let params: Vec<_> = input
-                    .queries
-                    .iter()
-                    .map(|search_query| {
-                        forge_domain::SearchParams::new(&search_query.query, &search_query.use_case)
-                            .limit(limit)
-                            .top_k(top_k)
-                    })
-                    .collect();
-
-                // Execute all queries in parallel
-                let futures: Vec<_> = params
-                    .into_iter()
-                    .map(|param| services.query_workspace(cwd.clone(), param))
-                    .collect();
-
-                let mut results = futures::future::try_join_all(futures).await?;
-
-                // Deduplicate results across queries
-                crate::search_dedup::deduplicate_results(&mut results);
-
-                let output = input
-                    .queries
-                    .into_iter()
-                    .zip(results)
-                    .map(|(query, results)| CodebaseQueryResult {
-                        query: query.query,
-                        use_case: query.use_case,
-                        results,
-                    })
-                    .collect::<Vec<_>>();
-
-                let output = forge_domain::CodebaseSearchResults { queries: output };
-                ToolOperation::CodebaseSearch { output }
             }
             ToolCatalog::Remove(input) => {
                 let normalized_path = self.normalize_path(input.path.clone());

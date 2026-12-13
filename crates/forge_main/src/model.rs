@@ -147,14 +147,6 @@ impl ForgeCommandManager {
                 | "clone"
                 | "conversation-rename"
                 | "copy"
-                | "workspace-sync"
-                | "sync"
-                | "workspace-status"
-                | "sync-status"
-                | "workspace-info"
-                | "sync-info"
-                | "workspace-init"
-                | "sync-init"
         )
     }
 
@@ -517,30 +509,6 @@ pub enum AppCommand {
     #[strum(props(usage = "Copy last AI response to clipboard"))]
     Copy,
 
-    /// Sync the current workspace for semantic search.
-    /// This can be triggered with the '/workspace-sync' command (alias: sync).
-    #[strum(props(usage = "Sync current workspace for semantic search [alias: sync]"))]
-    #[command(name = "workspace-sync", alias = "sync")]
-    WorkspaceSync,
-
-    /// Show sync status of all workspace files.
-    /// This can be triggered with the '/workspace-status' command.
-    #[strum(props(usage = "Show sync status of all workspace files"))]
-    #[command(name = "workspace-status", alias = "sync-status")]
-    WorkspaceStatus,
-
-    /// Show workspace information with sync details.
-    /// This can be triggered with the '/workspace-info' command.
-    #[strum(props(usage = "Show workspace information with sync details"))]
-    #[command(name = "workspace-info", alias = "sync-info")]
-    WorkspaceInfo,
-
-    /// Initialize a new workspace without syncing files.
-    /// This can be triggered with the '/workspace-init' command.
-    #[strum(props(usage = "Initialize a new workspace without syncing files"))]
-    #[command(name = "workspace-init", alias = "sync-init")]
-    WorkspaceInit,
-
     /// Compact the conversation context. This can be triggered with the
     /// '/compact' command.
     #[strum(props(usage = "Compact the conversation context"))]
@@ -699,10 +667,6 @@ pub enum AppCommand {
         #[clap(skip)]
         max_diff_size: Option<usize>,
     },
-
-    /// Index the current workspace for semantic code search
-    #[strum(props(usage = "Index the current workspace for semantic search"))]
-    Index,
 }
 
 impl AppCommand {
@@ -734,7 +698,6 @@ impl AppCommand {
             AppCommand::Delete => "delete",
             AppCommand::Rename { .. } => "rename",
             AppCommand::AgentSwitch(agent_id) => agent_id,
-            AppCommand::Index => "index",
             AppCommand::Config => "config",
             AppCommand::ConfigModel => "config-model",
             AppCommand::ConfigReload => "config-reload",
@@ -750,10 +713,6 @@ impl AppCommand {
             AppCommand::Clone { .. } => "clone",
             AppCommand::ConversationRename { .. } => "conversation-rename",
             AppCommand::Copy => "copy",
-            AppCommand::WorkspaceSync => "workspace-sync",
-            AppCommand::WorkspaceStatus => "workspace-status",
-            AppCommand::WorkspaceInfo => "workspace-info",
-            AppCommand::WorkspaceInit => "workspace-init",
         }
     }
 
