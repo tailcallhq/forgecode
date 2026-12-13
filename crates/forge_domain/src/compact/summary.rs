@@ -5,8 +5,8 @@ use derive_more::From;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Context, ContextMessage, Role, SearchQuery, TextMessage, Todo, ToolCallFull, ToolCallId,
-    ToolCatalog, ToolResult,
+    Context, ContextMessage, Role, TextMessage, Todo, ToolCallFull, ToolCallId, ToolCatalog,
+    ToolResult,
 };
 
 /// A simplified summary of a context, focusing on messages and their tool calls
@@ -116,16 +116,6 @@ impl SummaryToolCall {
         }
     }
 
-    /// Creates a CodebaseSearch tool call with default values (id: None,
-    /// is_success: true)
-    pub fn codebase_search(queries: Vec<SearchQuery>) -> Self {
-        Self {
-            id: None,
-            tool: SummaryTool::SemSearch { queries },
-            is_success: true,
-        }
-    }
-
     /// Creates an Undo tool call with default values (id: None, is_success:
     /// true)
     pub fn undo(path: impl Into<String>) -> Self {
@@ -185,7 +175,6 @@ pub enum SummaryTool {
     FileRemove { path: String },
     Shell { command: String },
     Search { pattern: String },
-    SemSearch { queries: Vec<SearchQuery> },
     Undo { path: String },
     Fetch { url: String },
     Followup { question: String },
@@ -352,9 +341,6 @@ fn extract_tool_info(call: &ToolCallFull, current_todos: &[Todo]) -> Option<Summ
                 // Use glob, file_type, or pattern as the search identifier
                 let pattern = input.glob.or(input.file_type).unwrap_or(input.pattern);
                 Some(SummaryTool::Search { pattern })
-            }
-            ToolCatalog::SemSearch(input) => {
-                Some(SummaryTool::SemSearch { queries: input.queries })
             }
             ToolCatalog::Undo(input) => Some(SummaryTool::Undo { path: input.path }),
             ToolCatalog::Fetch(input) => Some(SummaryTool::Fetch { url: input.url }),
@@ -1042,38 +1028,6 @@ mod tests {
                     .id("call_1")
                     .is_success(false)
                     .into(),
-            ],
-        )]);
-
-        assert_eq!(actual, expected);
-    }
-
-    #[test]
-    fn test_context_summary_extracts_codebase_search_tool_calls() {
-        let fixture = context(vec![assistant_with_tools(
-            "Searching codebase",
-            vec![
-                ToolCatalog::tool_call_semantic_search(vec![SearchQuery::new(
-                    "retry mechanism",
-                    "find retry logic",
-                )])
-                .call_id("call_1"),
-            ],
-        )]);
-
-        let actual = ContextSummary::from(&fixture);
-
-        let expected = ContextSummary::new(vec![SummaryBlock::new(
-            Role::Assistant,
-            vec![
-                Block::content("Searching codebase"),
-                SummaryToolCall::codebase_search(vec![SearchQuery::new(
-                    "retry mechanism",
-                    "find retry logic",
-                )])
-                .id("call_1")
-                .is_success(false)
-                .into(),
             ],
         )]);
 

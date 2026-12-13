@@ -1,6 +1,5 @@
 mod agent;
 mod agent_definition;
-mod context_engine;
 mod conversation;
 mod database;
 mod forge_repo;

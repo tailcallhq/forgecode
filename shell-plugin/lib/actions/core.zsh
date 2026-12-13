@@ -21,8 +21,6 @@ function _forge_action_new() {
         # Execute the forge command with the input text
         _forge_exec_interactive -p "$input_text" --cid "$_FORGE_CONVERSATION_ID"
         
-        # Start background sync job if enabled and not already running
-        _forge_start_background_sync
         # Start background update check
         _forge_start_background_update
     else

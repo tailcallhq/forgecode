@@ -85,7 +85,7 @@ Shell commands should follow the **Object-Action** format.
 
 Examples:
 - `:provider-login`
-- `:sync-status`
+- `:config-model`
 
 For backward compatibility, `:login` remains available as an alias for `:provider-login`.
 
@@ -216,7 +216,6 @@ export FORGE_BIN="/path/to/custom/forge"
 
 - `FORGE_BIN`: Path to the forge executable (default: `forge`)
 - `FORGE_EDITOR`: Editor command to use for `:edit` command (default: `$EDITOR` or `nano`)
-- `FORGE_SYNC_ENABLED`: Enable/disable automatic workspace sync (default: `true`)
 - `FORGE_MAX_COMMIT_DIFF`: Maximum diff size for commit message generation in bytes (default: `100000`)
 - `FORGE_SKIP_INTERACTIVE`: Skip interactive prompts (internal use)
 - `FORGE_CURRENCY_SYMBOL`: Currency symbol for cost display in ZSH theme (default: `"$"`)
@@ -225,16 +224,6 @@ export FORGE_BIN="/path/to/custom/forge"
 - `USE_NERD_FONT`: Alternative variable for enabling Nerd Font icons (same behavior as `NERD_FONT`)
 - Internal pattern matching for conversation syntax (`:`)
 - New session command keyword: `:new` or `:n`
-
-### Codebase Indexing
-
-Sync your codebase for semantic search:
-
-```bash
-:sync
-```
-
-This will index the current directory for semantic code search.
 
 ### Environment Diagnostics
 
@@ -301,12 +290,4 @@ All transformed commands are properly saved to ZSH history, allowing you to:
 :info
 :new
 : New conversation starts here
-```
-
-
-### Codebase Indexing
-
-```bash
-# Sync current directory for semantic search
-:sync
 ```

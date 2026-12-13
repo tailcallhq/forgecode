@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -6,9 +6,8 @@ use derive_setters::Setters;
 use forge_domain::{
     AgentId, AnyProvider, Attachment, AuthContextRequest, AuthContextResponse, AuthMethod,
     ChatCompletionMessage, CommandOutput, Context, Conversation, ConversationId, File, FileInfo,
-    FileStatus, Image, McpConfig, McpServers, Model, ModelId, Node, Provider, ProviderId,
-    ResultStream, Scope, SearchParams, SyncProgress, SyntaxError, Template, ToolCallFull,
-    ToolOutput, WorkspaceAuth, WorkspaceId, WorkspaceInfo,
+    Image, McpConfig, McpServers, Model, ModelId, Provider, ProviderId, ResultStream, Scope,
+    SyntaxError, Template, ToolCallFull, ToolOutput,
 };
 use forge_eventsource::EventSource;
 use reqwest::Response;
@@ -279,50 +278,6 @@ pub trait CustomInstructionsService: Send + Sync {
     async fn get_custom_instructions(&self) -> Vec<String>;
 }
 
-/// Service for indexing workspaces for semantic search
-#[async_trait::async_trait]
-pub trait WorkspaceService: Send + Sync {
-    /// Index the workspace at the given path
-    async fn sync_workspace(
-        &self,
-        path: PathBuf,
-    ) -> anyhow::Result<forge_stream::MpscStream<anyhow::Result<SyncProgress>>>;
-
-    /// Query the indexed workspace with semantic search
-    async fn query_workspace(
-        &self,
-        path: PathBuf,
-        params: SearchParams<'_>,
-    ) -> anyhow::Result<Vec<Node>>;
-
-    /// List all workspaces indexed by the user
-    async fn list_workspaces(&self) -> anyhow::Result<Vec<WorkspaceInfo>>;
-
-    /// Get workspace information for a specific path
-    async fn get_workspace_info(&self, path: PathBuf) -> anyhow::Result<Option<WorkspaceInfo>>;
-
-    /// Delete a workspace and all its indexed data
-    async fn delete_workspace(&self, workspace_id: &WorkspaceId) -> anyhow::Result<()>;
-
-    /// Delete multiple workspaces in parallel and all their indexed data
-    async fn delete_workspaces(&self, workspace_ids: &[WorkspaceId]) -> anyhow::Result<()>;
-
-    /// Checks if workspace is indexed.
-    async fn is_indexed(&self, path: &Path) -> anyhow::Result<bool>;
-
-    /// Get sync status for all files in workspace
-    async fn get_workspace_status(&self, path: PathBuf) -> anyhow::Result<Vec<FileStatus>>;
-
-    /// Check if authentication credentials exist
-    async fn is_authenticated(&self) -> anyhow::Result<bool>;
-
-    /// Create new authentication credentials
-    async fn init_auth_credentials(&self) -> anyhow::Result<WorkspaceAuth>;
-
-    /// Initialize a workspace without syncing files
-    async fn init_workspace(&self, path: PathBuf) -> anyhow::Result<WorkspaceId>;
-}
-
 #[async_trait::async_trait]
 pub trait FileDiscoveryService: Send + Sync {
     async fn collect_files(&self, config: Walker) -> anyhow::Result<Vec<File>>;
@@ -566,7 +521,6 @@ pub trait Services: Send + Sync + 'static + Clone + EnvironmentInfra {
     type CommandLoaderService: CommandLoaderService;
     type PolicyService: PolicyService;
     type ProviderAuthService: ProviderAuthService;
-    type WorkspaceService: WorkspaceService;
     type SkillFetchService: SkillFetchService;
 
     fn provider_service(&self) -> &Self::ProviderService;
@@ -594,7 +548,6 @@ pub trait Services: Send + Sync + 'static + Clone + EnvironmentInfra {
     fn command_loader_service(&self) -> &Self::CommandLoaderService;
     fn policy_service(&self) -> &Self::PolicyService;
     fn provider_auth_service(&self) -> &Self::ProviderAuthService;
-    fn workspace_service(&self) -> &Self::WorkspaceService;
     fn skill_fetch_service(&self) -> &Self::SkillFetchService;
 }
 
@@ -1023,63 +976,5 @@ impl<I: Services> ProviderAuthService for I {
         self.provider_auth_service()
             .refresh_provider_credential(provider)
             .await
-    }
-}
-
-#[async_trait::async_trait]
-impl<I: Services> WorkspaceService for I {
-    async fn sync_workspace(
-        &self,
-        path: PathBuf,
-    ) -> anyhow::Result<forge_stream::MpscStream<anyhow::Result<SyncProgress>>> {
-        self.workspace_service().sync_workspace(path).await
-    }
-
-    async fn query_workspace(
-        &self,
-        path: PathBuf,
-        params: SearchParams<'_>,
-    ) -> anyhow::Result<Vec<Node>> {
-        self.workspace_service().query_workspace(path, params).await
-    }
-
-    async fn list_workspaces(&self) -> anyhow::Result<Vec<WorkspaceInfo>> {
-        self.workspace_service().list_workspaces().await
-    }
-
-    async fn get_workspace_info(&self, path: PathBuf) -> anyhow::Result<Option<WorkspaceInfo>> {
-        self.workspace_service().get_workspace_info(path).await
-    }
-
-    async fn delete_workspace(&self, workspace_id: &WorkspaceId) -> anyhow::Result<()> {
-        self.workspace_service()
-            .delete_workspace(workspace_id)
-            .await
-    }
-
-    async fn delete_workspaces(&self, workspace_ids: &[WorkspaceId]) -> anyhow::Result<()> {
-        self.workspace_service()
-            .delete_workspaces(workspace_ids)
-            .await
-    }
-
-    async fn is_indexed(&self, path: &Path) -> anyhow::Result<bool> {
-        self.workspace_service().is_indexed(path).await
-    }
-
-    async fn get_workspace_status(&self, path: PathBuf) -> anyhow::Result<Vec<FileStatus>> {
-        self.workspace_service().get_workspace_status(path).await
-    }
-
-    async fn is_authenticated(&self) -> anyhow::Result<bool> {
-        self.workspace_service().is_authenticated().await
-    }
-
-    async fn init_auth_credentials(&self) -> anyhow::Result<WorkspaceAuth> {
-        self.workspace_service().init_auth_credentials().await
-    }
-
-    async fn init_workspace(&self, path: PathBuf) -> anyhow::Result<WorkspaceId> {
-        self.workspace_service().init_workspace(path).await
     }
 }

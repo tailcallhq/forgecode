@@ -1496,13 +1496,6 @@
     "auth_methods": ["api_key"]
   },
   {
-    "id": "forge_services",
-    "provider_type": "context_engine",
-    "url_param_vars": ["FORGE_WORKSPACE_SERVER_URL"],
-    "url": "{{FORGE_WORKSPACE_SERVER_URL}}",
-    "auth_methods": ["api_key"]
-  },
-  {
     "id": "io_intelligence",
     "api_key_vars": "IO_INTELLIGENCE_API_KEY",
     "url_param_vars": [],

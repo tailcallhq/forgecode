@@ -8,7 +8,7 @@ use forge_app::{
     AgentProviderResolver, AgentRegistry, AppConfigService, AuthService, CommandInfra,
     CommandLoaderService, ConversationService, DataGenerationApp, EnvironmentInfra,
     FileDiscoveryService, ForgeApp, GitApp, GrpcInfra, McpConfigManager, McpService,
-    ProviderAuthService, ProviderService, Services, User, UserUsage, Walker, WorkspaceService,
+    ProviderAuthService, ProviderService, Services, User, UserUsage, Walker,
 };
 use forge_config::ForgeConfig;
 use forge_domain::{Agent, ConsoleWriter, *};
@@ -348,52 +348,6 @@ impl<
 
     async fn remove_provider(&self, provider_id: &ProviderId) -> Result<()> {
         self.services.remove_credential(provider_id).await
-    }
-
-    async fn sync_workspace(
-        &self,
-        path: PathBuf,
-    ) -> Result<MpscStream<Result<forge_domain::SyncProgress>>> {
-        self.services.sync_workspace(path).await
-    }
-
-    async fn query_workspace(
-        &self,
-        path: PathBuf,
-        params: forge_domain::SearchParams<'_>,
-    ) -> Result<Vec<forge_domain::Node>> {
-        self.services.query_workspace(path, params).await
-    }
-
-    async fn list_workspaces(&self) -> Result<Vec<forge_domain::WorkspaceInfo>> {
-        self.services.list_workspaces().await
-    }
-
-    async fn get_workspace_info(
-        &self,
-        path: PathBuf,
-    ) -> Result<Option<forge_domain::WorkspaceInfo>> {
-        self.services.get_workspace_info(path).await
-    }
-
-    async fn delete_workspaces(&self, workspace_ids: Vec<forge_domain::WorkspaceId>) -> Result<()> {
-        self.services.delete_workspaces(&workspace_ids).await
-    }
-
-    async fn get_workspace_status(&self, path: PathBuf) -> Result<Vec<forge_domain::FileStatus>> {
-        self.services.get_workspace_status(path).await
-    }
-
-    async fn is_authenticated(&self) -> Result<bool> {
-        self.services.is_authenticated().await
-    }
-
-    async fn create_auth_credentials(&self) -> Result<forge_domain::WorkspaceAuth> {
-        self.services.init_auth_credentials().await
-    }
-
-    async fn init_workspace(&self, path: PathBuf) -> Result<forge_domain::WorkspaceId> {
-        self.services.init_workspace(path).await
     }
 
     async fn migrate_env_credentials(&self) -> Result<Option<forge_domain::MigrationResult>> {

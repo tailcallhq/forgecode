@@ -192,42 +192,6 @@ function _forge_log() {
     esac
 }
 
-# Helper function to check if a workspace is indexed
-# Usage: _forge_is_workspace_indexed <workspace_path>
-# Returns: 0 if workspace is indexed, 1 otherwise
-function _forge_is_workspace_indexed() {
-    local workspace_path="$1"
-    $_FORGE_BIN workspace info "$workspace_path" >/dev/null 2>&1
-    return $?
-}
-
-# Start background sync job for current workspace if not already running
-# Uses canonical path hash to identify workspace
-function _forge_start_background_sync() {
-    # Check if sync is enabled (default to true if not set)
-    local sync_enabled="${FORGE_SYNC_ENABLED:-true}"
-    if [[ "$sync_enabled" != "true" ]]; then
-        return 0
-    fi
-
-    # Get canonical workspace path
-    local workspace_path=$(pwd -P)
-
-    # Check if workspace is indexed before attempting sync
-    {
-        # Run sync once in background
-        # Close all output streams immediately to prevent any flashing
-        # Redirect stdin to /dev/null to prevent hanging if sync tries to read input
-        exec >/dev/null 2>&1 </dev/null
-        setopt NO_NOTIFY NO_MONITOR
-        if ! _forge_is_workspace_indexed "$workspace_path"; then
-            return 0
-        fi
-        # Should fail if sync-init or sync --init has not been performed even once
-        $_FORGE_BIN workspace sync "$workspace_path"
-    } &!
-}
-
 # Start background update check if not already running
 # Mirrors the background sync pattern to silently check for and apply updates
 function _forge_start_background_update() {

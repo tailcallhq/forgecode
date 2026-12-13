@@ -1,5 +1,4 @@
 use std::cmp::min;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use console::strip_ansi_codes;
@@ -7,8 +6,8 @@ use derive_setters::Setters;
 use forge_config::ForgeConfig;
 use forge_display::DiffFormat;
 use forge_domain::{
-    CodebaseSearchResults, Environment, FSMultiPatch, FSPatch, FSRead, FSRemove, FSSearch, FSUndo,
-    FSWrite, FileOperation, LineNumbers, Metrics, NetFetch, PlanCreate, ToolKind,
+    Environment, FSMultiPatch, FSPatch, FSRead, FSRemove, FSSearch, FSUndo, FSWrite, FileOperation,
+    LineNumbers, Metrics, NetFetch, PlanCreate, ToolKind,
 };
 use forge_template::Element;
 
@@ -46,9 +45,6 @@ pub enum ToolOperation {
     FsSearch {
         input: FSSearch,
         output: Option<SearchResult>,
-    },
-    CodebaseSearch {
-        output: CodebaseSearchResults,
     },
     FsPatch {
         input: FSPatch,
@@ -405,60 +401,6 @@ impl ToolOperation {
                     forge_domain::ToolOutput::text(elm)
                 }
             },
-            ToolOperation::CodebaseSearch { output } => {
-                let total_results: usize = output.queries.iter().map(|q| q.results.len()).sum();
-                let mut root = Element::new("sem_search_results");
-
-                if output.queries.is_empty() || total_results == 0 {
-                    root = root.text("No results found for query. Try refining your search with more specific terms or different keywords.")
-                } else {
-                    for query_result in &output.queries {
-                        let query_elm = Element::new("query_result")
-                            .attr("query", &query_result.query)
-                            .attr("use_case", &query_result.use_case)
-                            .attr("results", query_result.results.len());
-
-                        let mut grouped_by_path: HashMap<&str, Vec<_>> = HashMap::new();
-
-                        // Extract all file chunks and group by path
-                        for data in &query_result.results {
-                            if let forge_domain::NodeData::FileChunk(file_chunk) = &data.node {
-                                let key = file_chunk.file_path.as_str();
-                                grouped_by_path.entry(key).or_default().push(file_chunk);
-                            }
-                        }
-
-                        // Sort by file path for stable ordering
-                        let mut grouped_chunks: Vec<_> = grouped_by_path.into_iter().collect();
-                        grouped_chunks.sort_by(|a, b| a.0.cmp(b.0));
-
-                        let mut result_elm = Vec::new();
-
-                        // Process each file path
-                        for (path, mut chunks) in grouped_chunks {
-                            // Sort chunks by start line
-                            chunks.sort_by_key(|a| a.start_line);
-
-                            let mut content_parts = Vec::new();
-                            for chunk in chunks {
-                                let numbered = chunk
-                                    .content
-                                    .to_numbered_from(chunk.start_line as usize)
-                                    .to_string();
-                                content_parts.push(numbered);
-                            }
-
-                            let data = content_parts.join("\n...\n");
-                            let element = Element::new("file").attr("path", path).cdata(data);
-                            result_elm.push(element);
-                        }
-
-                        root = root.append(query_elm.append(result_elm));
-                    }
-                }
-
-                forge_domain::ToolOutput::text(root)
-            }
             ToolOperation::FsPatch { input, output } => {
                 let diff_result = DiffFormat::format(&output.before, &output.after);
                 let diff = console::strip_ansi_codes(diff_result.diff()).to_string();
@@ -802,57 +744,6 @@ mod tests {
                 message: message.to_string(),
             })
             .collect()
-    }
-
-    // Helper functions for semantic search tests
-    mod sem_search_helpers {
-        use fake::{Fake, Faker};
-        use forge_domain::{CodebaseQueryResult, CodebaseSearchResults, FileChunk, Node, NodeData};
-
-        /// Creates a file chunk node with auto-generated ID, computed end_line,
-        /// and default relevance
-        ///
-        /// # Arguments
-        /// * `file_path` - Path to the file
-        /// * `content` - Code content
-        /// * `start_line` - Starting line number
-        ///
-        /// The end_line is computed from content by counting newlines.
-        /// Node ID is auto-generated using faker.
-        /// Relevance defaults to 0.9.
-        pub fn chunk_node(file_path: &str, content: &str, start_line: u32) -> Node {
-            let line_count = content.lines().count() as u32;
-            let end_line = start_line + line_count.saturating_sub(1);
-            let relevance = 0.9;
-            let node_id: String = Faker.fake();
-
-            Node {
-                node_id: node_id.into(),
-                node: NodeData::FileChunk(FileChunk {
-                    file_path: file_path.to_string(),
-                    content: content.to_string(),
-                    start_line,
-                    end_line,
-                }),
-                relevance: Some(relevance),
-                distance: Some(1.0 - relevance),
-            }
-        }
-
-        /// Creates a CodebaseSearchResults with a single query
-        pub fn search_results(
-            query: &str,
-            use_case: &str,
-            nodes: Vec<Node>,
-        ) -> CodebaseSearchResults {
-            CodebaseSearchResults {
-                queries: vec![CodebaseQueryResult {
-                    query: query.to_string(),
-                    use_case: use_case.to_string(),
-                    results: nodes,
-                }],
-            }
-        }
     }
 
     #[test]
@@ -2456,71 +2347,6 @@ mod tests {
     }
 
     #[test]
-    fn test_sem_search_with_results() {
-        use sem_search_helpers::{chunk_node, search_results};
-
-        let fixture = ToolOperation::CodebaseSearch {
-            output: search_results(
-                "retry mechanism with exponential backoff",
-                "where is the retrying logic written",
-                vec![
-                    chunk_node(
-                        "src/retry.rs",
-                        "fn retry_with_backoff(max_attempts: u32) {\n    let mut delay = 100;\n    for attempt in 0..max_attempts {\n        if try_operation().is_ok() {\n            return;\n        }\n        thread::sleep(Duration::from_millis(delay));\n        delay *= 2;\n    }\n}",
-                        10,
-                    ),
-                    chunk_node(
-                        "src/http/client.rs",
-                        "async fn request_with_retry(&self, url: &str) -> Result<Response> {\n    const MAX_RETRIES: usize = 3;\n    let mut backoff = ExponentialBackoff::default();\n    // Implementation...\n}",
-                        45,
-                    ),
-                ],
-            ),
-        };
-
-        let env = fixture_environment();
-        let config = fixture_config();
-        let actual = fixture.into_tool_output(
-            ToolKind::SemSearch,
-            TempContentFiles::default(),
-            &env,
-            &config,
-            &mut Metrics::default(),
-        );
-
-        insta::assert_snapshot!(to_value(actual));
-    }
-
-    #[test]
-    fn test_sem_search_with_usecase() {
-        use sem_search_helpers::{chunk_node, search_results};
-
-        let fixture = ToolOperation::CodebaseSearch {
-            output: search_results(
-                "authentication logic",
-                "need to add similar auth to my endpoint",
-                vec![chunk_node(
-                    "src/auth.rs",
-                    "fn authenticate_user(token: &str) -> Result<User> {\n    verify_jwt(token)\n}",
-                    10,
-                )],
-            ),
-        };
-
-        let env = fixture_environment();
-        let config = fixture_config();
-        let actual = fixture.into_tool_output(
-            ToolKind::SemSearch,
-            TempContentFiles::default(),
-            &env,
-            &config,
-            &mut Metrics::default(),
-        );
-
-        insta::assert_snapshot!(to_value(actual));
-    }
-
-    #[test]
     fn test_follow_up_no_question() {
         let fixture = ToolOperation::FollowUp { output: None };
 
@@ -2529,52 +2355,6 @@ mod tests {
 
         let actual = fixture.into_tool_output(
             ToolKind::Followup,
-            TempContentFiles::default(),
-            &env,
-            &config,
-            &mut Metrics::default(),
-        );
-
-        insta::assert_snapshot!(to_value(actual));
-    }
-
-    #[test]
-    fn test_sem_search_multiple_chunks_same_file_sorted() {
-        use sem_search_helpers::{chunk_node, search_results};
-
-        // Test that multiple chunks from the same file are sorted by start_line
-        // Chunks are provided in non-sequential order: 100, 10, 50
-        let fixture = ToolOperation::CodebaseSearch {
-            output: search_results(
-                "database operations",
-                "finding all database query implementations",
-                vec![
-                    // Third chunk (lines 100-102) - provided first
-                    chunk_node(
-                        "src/database.rs",
-                        "fn delete_user(id: u32) -> Result<()> {\n    db.execute(\"DELETE FROM users WHERE id = ?\", &[id])\n}",
-                        100,
-                    ),
-                    // First chunk (lines 10-12) - provided second
-                    chunk_node(
-                        "src/database.rs",
-                        "fn get_user(id: u32) -> Result<User> {\n    db.query(\"SELECT * FROM users WHERE id = ?\", &[id])\n}",
-                        10,
-                    ),
-                    // Second chunk (lines 50-52) - provided third
-                    chunk_node(
-                        "src/database.rs",
-                        "fn update_user(id: u32, name: &str) -> Result<()> {\n    db.execute(\"UPDATE users SET name = ? WHERE id = ?\", &[name, id])\n}",
-                        50,
-                    ),
-                ],
-            ),
-        };
-
-        let env = fixture_environment();
-        let config = fixture_config();
-        let actual = fixture.into_tool_output(
-            ToolKind::SemSearch,
             TempContentFiles::default(),
             &env,
             &config,

@@ -2421,7 +2421,6 @@ dependencies = [
  "indexmap 2.14.2",
  "insta",
  "is_ci",
- "lazy_static",
  "merge",
  "nom",
  "pretty_assertions",

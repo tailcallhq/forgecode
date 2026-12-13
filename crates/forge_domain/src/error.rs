@@ -4,7 +4,7 @@ use derive_more::From;
 use forge_json_repair::JsonRepairError;
 use thiserror::Error;
 
-use crate::{AgentId, ConversationId, ProviderId, WorkspaceId};
+use crate::{AgentId, ConversationId, ProviderId};
 
 // NOTE: Deriving From for error is a really bad idea. This is because you end
 // up converting errors incorrectly without much context. For eg: You don't want
@@ -96,19 +96,6 @@ pub enum Error {
     #[error("Failed to create VertexAI provider: {message}")]
     VertexAiConfiguration { message: String },
 
-    // Indexing errors
-    #[error("No indexing authentication found")]
-    AuthTokenNotFound,
-
-    #[error("Workspace not found")]
-    WorkspaceNotFound,
-
-    #[error("Workspace already initialized with id: {0}")]
-    WorkspaceAlreadyInitialized(WorkspaceId),
-
-    #[error("Failed to sync {count} file(s)")]
-    SyncFailed { count: usize },
-
     #[error("No default provider and model configured.")]
     NoDefaultSession,
 }
@@ -150,10 +137,6 @@ impl Error {
 
     pub fn vertex_ai_config(message: impl Into<String>) -> Self {
         Self::VertexAiConfiguration { message: message.into() }
-    }
-
-    pub fn sync_failed(count: usize) -> Self {
-        Self::SyncFailed { count }
     }
 }
 
