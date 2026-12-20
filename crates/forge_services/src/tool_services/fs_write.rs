@@ -81,11 +81,7 @@ impl<
         // ending style
         let (old_content, target_line_ending) = if file_exists && overwrite {
             let existing = self.infra.read_utf8(path).await?;
-            let line_ending = if existing.contains("\r\n") {
-                "\r\n"
-            } else {
-                "\n"
-            };
+            let line_ending = crate::utils::detect_line_ending(&existing);
             (Some(existing), line_ending)
         } else {
             // For new files, use platform default line ending
