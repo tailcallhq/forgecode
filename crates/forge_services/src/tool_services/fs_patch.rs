@@ -45,11 +45,7 @@ impl Range {
 
     /// Detect the line ending used in the source (CRLF or LF)
     fn detect_line_ending(source: &str) -> &'static str {
-        if source.contains("\r\n") {
-            "\r\n"
-        } else {
-            "\n"
-        }
+        crate::utils::detect_line_ending(source)
     }
 
     /// Normalize line endings in a search string to match the source
@@ -1309,6 +1305,34 @@ mod tests {
         let range = super::compute_range(source, search.as_deref(), &operation).unwrap();
         let actual = &source[range.unwrap().start..range.unwrap().end()];
         let expected = "line2\r\nline3";
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_compute_range_lf_file_with_one_stray_crlf() {
+        let fixture = "line1\nline2\nline3\r\nline4\nline5\n";
+        let search = Some("line1\nline2".to_string());
+        let operation = PatchOperation::Replace;
+
+        let range = super::compute_range(fixture, search.as_deref(), &operation)
+            .unwrap()
+            .unwrap();
+        let actual = &fixture[range.start..range.end()];
+        let expected = "line1\nline2";
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_apply_replacement_lf_file_with_one_stray_crlf_keeps_lf() {
+        let fixture = "line1\nline2\nline3\r\nline4\nline5\n".to_string();
+        let range =
+            super::compute_range(&fixture, Some("line1\nline2"), &PatchOperation::Replace).unwrap();
+
+        let actual =
+            super::apply_replacement(fixture, range, &PatchOperation::Replace, "a\nb\nc").unwrap();
+        let expected = "a\nb\nc\nline3\r\nline4\nline5\n";
 
         assert_eq!(actual, expected);
     }
