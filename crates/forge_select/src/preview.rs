@@ -308,7 +308,7 @@ fn run_select_ui_values(options: SelectUiOptions) -> anyhow::Result<Option<Vec<S
     let injector = matcher.injector();
     for row in data_rows.iter().cloned() {
         injector.push(row, |item, columns| {
-            if let Some(column) = columns.get_mut(0) {
+            if let Some(column) = columns.first_mut() {
                 *column = Utf32String::from(item.search.as_str());
             }
         });
