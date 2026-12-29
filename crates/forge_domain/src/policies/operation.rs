@@ -23,4 +23,10 @@ pub enum PermissionOperation {
         cwd: PathBuf,
         message: String,
     },
+    /// MCP tool invocation operation
+    Mcp {
+        tool: String,
+        cwd: PathBuf,
+        message: String,
+    },
 }

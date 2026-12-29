@@ -25,9 +25,26 @@ pub enum Policy {
 impl Policy {
     /// Evaluate a policy against an operation
     pub fn eval(&self, operation: &PermissionOperation) -> Option<Permission> {
+        self.eval_with_negation(operation, false)
+    }
+
+    fn eval_with_negation(
+        &self,
+        operation: &PermissionOperation,
+        negated: bool,
+    ) -> Option<Permission> {
         match self {
             Policy::Simple { permission, rule } => {
-                let rule_matches = rule.matches(operation);
+                let is_restrictive = if negated {
+                    !matches!(permission, Permission::Deny)
+                } else {
+                    !matches!(permission, Permission::Allow)
+                };
+                let rule_matches = if is_restrictive {
+                    rule.matches_restrictive(operation)
+                } else {
+                    rule.matches(operation)
+                };
                 if rule_matches {
                     Some(permission.clone())
                 } else {
@@ -36,7 +53,10 @@ impl Policy {
                 }
             }
             Policy::All { all: and } => {
-                let permissions: Vec<_> = and.iter().map(|policy| policy.eval(operation)).collect();
+                let permissions: Vec<_> = and
+                    .iter()
+                    .map(|policy| policy.eval_with_negation(operation, negated))
+                    .collect();
                 // For AND, we need all policies to pass, return the most
                 // restrictive permission
                 permissions
@@ -45,7 +65,10 @@ impl Policy {
                     .flatten()
             }
             Policy::Any { any: or } => {
-                let permissions: Vec<_> = or.iter().map(|policy| policy.eval(operation)).collect();
+                let permissions: Vec<_> = or
+                    .iter()
+                    .map(|policy| policy.eval_with_negation(operation, negated))
+                    .collect();
                 // For OR, return the first matching permission
                 permissions
                     .into_iter()
@@ -53,7 +76,7 @@ impl Policy {
                     .flatten()
             }
             Policy::Not { not } => {
-                let inner_permission = not.eval(operation);
+                let inner_permission = not.eval_with_negation(operation, !negated);
                 // For NOT, invert the logic - if inner policy denies, we allow,
                 // and vice versa
                 match inner_permission {
@@ -74,7 +97,7 @@ impl Policy {
     /// Find all rules that match the given operation
     pub fn find_rules(&self, operation: &PermissionOperation) -> Vec<&Rule> {
         let mut rules = Vec::new();
-        self.collect_matching_rules(operation, &mut rules);
+        self.collect_matching_rules(operation, false, &mut rules);
         rules
     }
 
@@ -82,26 +105,37 @@ impl Policy {
     fn collect_matching_rules<'a>(
         &'a self,
         operation: &PermissionOperation,
+        negated: bool,
         rules: &mut Vec<&'a Rule>,
     ) {
         match self {
-            Policy::Simple { permission: _, rule } => {
-                if rule.matches(operation) {
+            Policy::Simple { permission, rule } => {
+                let is_restrictive = if negated {
+                    !matches!(permission, Permission::Deny)
+                } else {
+                    !matches!(permission, Permission::Allow)
+                };
+                let rule_matches = if is_restrictive {
+                    rule.matches_restrictive(operation)
+                } else {
+                    rule.matches(operation)
+                };
+                if rule_matches {
                     rules.push(rule);
                 }
             }
             Policy::All { all: and } => {
                 for policy in and {
-                    policy.collect_matching_rules(operation, rules);
+                    policy.collect_matching_rules(operation, negated, rules);
                 }
             }
             Policy::Any { any: or } => {
                 for policy in or {
-                    policy.collect_matching_rules(operation, rules);
+                    policy.collect_matching_rules(operation, negated, rules);
                 }
             }
             Policy::Not { not } => {
-                not.collect_matching_rules(operation, rules);
+                not.collect_matching_rules(operation, !negated, rules);
             }
         }
     }

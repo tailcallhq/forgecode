@@ -995,10 +995,13 @@ impl ToolCatalog {
                     display_path_for(&input.file_path)
                 ),
             }),
-            ToolCatalog::Shell(input) => Some(crate::policies::PermissionOperation::Execute {
-                command: input.command.clone(),
-                cwd,
-            }),
+            ToolCatalog::Shell(input) => {
+                let effective_cwd = resolve_cwd(&cwd, input.cwd.as_deref());
+                Some(crate::policies::PermissionOperation::Execute {
+                    command: input.command.clone(),
+                    cwd: effective_cwd,
+                })
+            }
             ToolCatalog::Fetch(input) => Some(crate::policies::PermissionOperation::Fetch {
                 url: input.url.clone(),
                 cwd,
@@ -1128,6 +1131,47 @@ impl ToolCatalog {
     /// Identifies the kind of the built-in Tools
     pub fn kind(&self) -> ToolKind {
         self.clone().into()
+    }
+}
+
+fn resolve_cwd(base: &Path, input_cwd: Option<&Path>) -> PathBuf {
+    let resolved = match input_cwd {
+        Some(path) if !path.as_os_str().is_empty() => {
+            if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                base.join(path)
+            }
+        }
+        _ => base.to_path_buf(),
+    };
+    normalize_lexical_path(&resolved)
+}
+
+fn normalize_lexical_path(path: &Path) -> PathBuf {
+    use std::path::Component;
+
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
+            Component::RootDir => normalized.push(component.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => match normalized.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    normalized.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => normalized.push(component.as_os_str()),
+            },
+            Component::Normal(part) => normalized.push(part),
+        }
+    }
+
+    if normalized.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        normalized
     }
 }
 
@@ -1919,5 +1963,92 @@ mod tests {
             "Should parse whitespace-padded 'patch' tool name"
         );
         assert!(matches!(actual.unwrap(), ToolCatalog::Patch(_)));
+    }
+
+    #[test]
+    fn test_shell_to_policy_operation_uses_absolute_input_cwd() {
+        use crate::policies::PermissionOperation;
+
+        let fixture = ToolCatalog::Shell(Shell {
+            command: "git status".to_string(),
+            cwd: Some(PathBuf::from("/other/dir")),
+            ..Default::default()
+        });
+
+        let actual = fixture.to_policy_operation(PathBuf::from("/workspace/project"));
+        let expected = Some(PermissionOperation::Execute {
+            command: "git status".to_string(),
+            cwd: PathBuf::from("/other/dir"),
+        });
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_shell_to_policy_operation_resolves_relative_input_cwd() {
+        use crate::policies::PermissionOperation;
+
+        let fixture = ToolCatalog::Shell(Shell {
+            command: "cargo test".to_string(),
+            cwd: Some(PathBuf::from("sub/dir")),
+            ..Default::default()
+        });
+
+        let actual = fixture.to_policy_operation(PathBuf::from("/workspace/project"));
+        let expected = Some(PermissionOperation::Execute {
+            command: "cargo test".to_string(),
+            cwd: PathBuf::from("/workspace/project/sub/dir"),
+        });
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_shell_to_policy_operation_normalizes_parent_traversal_cwd() {
+        use crate::policies::PermissionOperation;
+
+        let fixture = ToolCatalog::Shell(Shell {
+            command: "git status".to_string(),
+            cwd: Some(PathBuf::from("../outside")),
+            ..Default::default()
+        });
+
+        let actual = fixture.to_policy_operation(PathBuf::from("/workspace/project"));
+        let expected = Some(PermissionOperation::Execute {
+            command: "git status".to_string(),
+            cwd: PathBuf::from("/workspace/outside"),
+        });
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_shell_to_policy_operation_falls_back_to_env_cwd_when_unset_or_empty() {
+        use crate::policies::PermissionOperation;
+
+        let fixture_none = ToolCatalog::Shell(Shell {
+            command: "git status".to_string(),
+            cwd: None,
+            ..Default::default()
+        });
+        let fixture_empty = ToolCatalog::Shell(Shell {
+            command: "git status".to_string(),
+            cwd: Some(PathBuf::from("")),
+            ..Default::default()
+        });
+
+        let expected = Some(PermissionOperation::Execute {
+            command: "git status".to_string(),
+            cwd: PathBuf::from("/workspace/project"),
+        });
+
+        assert_eq!(
+            fixture_none.to_policy_operation(PathBuf::from("/workspace/project")),
+            expected
+        );
+        assert_eq!(
+            fixture_empty.to_policy_operation(PathBuf::from("/workspace/project")),
+            expected
+        );
     }
 }

@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -5,8 +6,8 @@ use anyhow::Context;
 use console::style;
 use forge_domain::{
     Agent, AgentId, AgentInput, ChatResponse, ChatResponseContent, Environment, InputModality,
-    Model, SystemContext, TemplateConfig, ToolCallContext, ToolCallFull, ToolCatalog,
-    ToolDefinition, ToolKind, ToolName, ToolOutput, ToolResult,
+    Model, PermissionOperation, SystemContext, TemplateConfig, ToolCallContext, ToolCallFull,
+    ToolCatalog, ToolDefinition, ToolKind, ToolName, ToolOutput, ToolResult,
 };
 use forge_template::Element;
 use futures::future::join_all;
@@ -60,6 +61,34 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
             })?
     }
 
+    /// Checks if an operation is denied by workflow policies.
+    ///
+    /// Returns `Ok(true)` if the operation was denied, or `Ok(false)` if it is
+    /// allowed.
+    async fn is_operation_denied(
+        &self,
+        operation: &PermissionOperation,
+        cwd: &Path,
+        context: &ToolCallContext,
+    ) -> anyhow::Result<bool> {
+        let decision = self.services.check_operation_permission(operation).await?;
+
+        // Send custom policy message to the user when a policy file was
+        // created
+        if let Some(policy_path) = decision.path {
+            use forge_domain::TitleFormat;
+
+            use crate::utils::format_display_path;
+            context
+                .send_tool_input(
+                    TitleFormat::debug("Permissions Update")
+                        .sub_title(format_display_path(policy_path.as_path(), cwd)),
+                )
+                .await?;
+        }
+        Ok(!decision.allowed)
+    }
+
     /// Check if a tool operation is allowed based on the workflow policies
     async fn check_tool_permission(
         &self,
@@ -69,24 +98,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
         let cwd = self.services.get_environment().cwd;
         let operation = tool_input.to_policy_operation(cwd.clone());
         if let Some(operation) = operation {
-            let decision = self.services.check_operation_permission(&operation).await?;
-
-            // Send custom policy message to the user when a policy file was
-            // created
-            if let Some(policy_path) = decision.path {
-                use forge_domain::TitleFormat;
-
-                use crate::utils::format_display_path;
-                context
-                    .send_tool_input(
-                        TitleFormat::debug("Permissions Update")
-                            .sub_title(format_display_path(policy_path.as_path(), &cwd)),
-                    )
-                    .await?;
-            }
-            if !decision.allowed {
-                return Ok(true);
-            }
+            return self.is_operation_denied(&operation, &cwd, context).await;
         }
         Ok(false)
     }
@@ -186,7 +198,30 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
             .into_iter()
             .collect::<anyhow::Result<Vec<_>>>()?;
             Ok(ToolOutput::from(outputs.into_iter()))
-        } else if self.mcp_executor.contains_tool(&input.name).await? {
+        } else if let Some(mcp_tool_name) = self.mcp_executor.resolve_tool_name(&input.name).await?
+        {
+            // Check permissions before executing MCP tools (only in restricted
+            // mode). Done BEFORE the timeout so permissions are never timed out.
+            let is_restricted = self.services.get_config()?.restricted;
+            if is_restricted {
+                let cwd = self.services.get_environment().cwd;
+                let operation = PermissionOperation::Mcp {
+                    tool: mcp_tool_name.as_str().to_string(),
+                    cwd: cwd.clone(),
+                    message: format!("Execute MCP tool: {mcp_tool_name}"),
+                };
+                if self.is_operation_denied(&operation, &cwd, context).await? {
+                    context
+                        .send(forge_domain::TitleFormat::error("Permission Denied"))
+                        .await?;
+
+                    return Ok(ToolOutput::text(
+                        Element::new("permission_denied")
+                            .cdata("User has denied the permission to execute this tool"),
+                    ));
+                }
+            }
+
             let output = self
                 .call_with_timeout(&tool_name, || self.mcp_executor.execute(input, context))
                 .await?;
@@ -1112,4 +1147,854 @@ fn test_all_rendered_tool_descriptions() {
         "all_rendered_tool_descriptions",
         all_descriptions.join("\n---\n\n")
     );
+}
+
+#[cfg(test)]
+mod restricted_mcp_tests {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use fake::{Fake, Faker};
+    use forge_domain::{
+        Agent, AgentId, AnyProvider, Attachment, AuthContextRequest, AuthContextResponse,
+        AuthMethod, ChatCompletionMessage, Context, Conversation, ConversationId, Environment,
+        File, FileStatus, Image, McpConfig, McpServers, Metrics, Model, ModelId, Node,
+        PermissionOperation, Provider, ProviderId, ResultStream, Scope, SearchParams, ServerName,
+        SyncProgress, Template, ToolCallArguments, ToolCallContext, ToolCallFull, ToolDefinition,
+        ToolName, ToolOutput, WorkspaceAuth, WorkspaceId, WorkspaceInfo,
+    };
+    use pretty_assertions::assert_eq;
+    use tokio::sync::Mutex;
+    use url::Url;
+
+    use crate::services::{
+        AgentRegistry, AppConfigService, AttachmentService, AuthService, CommandLoaderService,
+        ConversationService, CustomInstructionsService, FileDiscoveryService, FollowUpService,
+        FsPatchService, FsReadService, FsRemoveOutput, FsRemoveService, FsSearchService,
+        FsUndoOutput, FsUndoService, FsWriteOutput, FsWriteService, HttpResponse, ImageReadService,
+        McpConfigManager, McpService, NetFetchService, PatchOutput, PlanCreateOutput,
+        PlanCreateService, PolicyDecision, PolicyService, ProviderAuthService, ProviderService,
+        ReadOutput, SearchResult, Services, ShellOutput, ShellService, SkillFetchService,
+        TemplateService, WorkspaceService,
+    };
+    use crate::tool_registry::ToolRegistry;
+    use crate::user::{User, UserUsage};
+    use crate::{EnvironmentInfra, Walker};
+
+    #[derive(Clone, Default)]
+    struct StubService;
+
+    #[derive(Clone)]
+    struct MockMcpService {
+        servers: McpServers,
+        executions: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl McpService for MockMcpService {
+        async fn get_mcp_servers(&self) -> anyhow::Result<McpServers> {
+            Ok(self.servers.clone())
+        }
+
+        async fn execute_mcp(&self, _call: ToolCallFull) -> anyhow::Result<ToolOutput> {
+            self.executions.fetch_add(1, Ordering::SeqCst);
+            Ok(ToolOutput::text("mcp executed"))
+        }
+
+        async fn reload_mcp(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        async fn init_mcp(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[derive(Clone)]
+    struct MockPolicyService {
+        allowed: bool,
+        checked_operations: Arc<Mutex<Vec<PermissionOperation>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl PolicyService for MockPolicyService {
+        async fn check_operation_permission(
+            &self,
+            operation: &PermissionOperation,
+        ) -> anyhow::Result<PolicyDecision> {
+            self.checked_operations.lock().await.push(operation.clone());
+            Ok(PolicyDecision { allowed: self.allowed, path: None })
+        }
+    }
+
+    #[derive(Clone)]
+    struct MockAgentRegistry;
+
+    #[async_trait::async_trait]
+    impl AgentRegistry for MockAgentRegistry {
+        async fn get_active_agent_id(&self) -> anyhow::Result<Option<AgentId>> {
+            Ok(None)
+        }
+
+        async fn set_active_agent_id(&self, _agent_id: AgentId) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        async fn get_agents(&self) -> anyhow::Result<Vec<Agent>> {
+            Ok(Vec::new())
+        }
+
+        async fn get_agent_infos(&self) -> anyhow::Result<Vec<forge_domain::AgentInfo>> {
+            Ok(Vec::new())
+        }
+
+        async fn get_agent(&self, _agent_id: &AgentId) -> anyhow::Result<Option<Agent>> {
+            Ok(None)
+        }
+
+        async fn reload_agents(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[derive(Clone)]
+    struct MockServices {
+        env: Environment,
+        config: forge_config::ForgeConfig,
+        mcp: MockMcpService,
+        policy: MockPolicyService,
+        agents: MockAgentRegistry,
+        stub: StubService,
+    }
+
+    impl MockServices {
+        fn new(restricted: bool, policy_allowed: bool, tool_name: &str) -> Self {
+            let mut env: Environment = Faker.fake();
+            env.cwd = PathBuf::from("/workspace/project");
+
+            let config = forge_config::ForgeConfig { restricted, ..Default::default() };
+
+            let mut server_map = HashMap::new();
+            server_map.insert(
+                ServerName::from("github".to_string()),
+                vec![ToolDefinition::new(tool_name).description("Test MCP tool")],
+            );
+            let servers = McpServers::new(server_map, HashMap::new());
+
+            Self {
+                env,
+                config,
+                mcp: MockMcpService { servers, executions: Arc::new(AtomicUsize::new(0)) },
+                policy: MockPolicyService {
+                    allowed: policy_allowed,
+                    checked_operations: Arc::new(Mutex::new(Vec::new())),
+                },
+                agents: MockAgentRegistry,
+                stub: StubService,
+            }
+        }
+    }
+
+    impl EnvironmentInfra for MockServices {
+        type Config = forge_config::ForgeConfig;
+
+        fn get_environment(&self) -> Environment {
+            self.env.clone()
+        }
+
+        fn get_config(&self) -> anyhow::Result<Self::Config> {
+            Ok(self.config.clone())
+        }
+
+        async fn update_environment(
+            &self,
+            _ops: Vec<forge_domain::ConfigOperation>,
+        ) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+
+        fn get_env_var(&self, _key: &str) -> Option<String> {
+            None
+        }
+
+        fn get_env_vars(&self) -> std::collections::BTreeMap<String, String> {
+            std::collections::BTreeMap::new()
+        }
+    }
+
+    impl Services for MockServices {
+        type ProviderService = StubService;
+        type AppConfigService = StubService;
+        type ConversationService = StubService;
+        type TemplateService = StubService;
+        type AttachmentService = StubService;
+        type CustomInstructionsService = StubService;
+        type FileDiscoveryService = StubService;
+        type McpConfigManager = StubService;
+        type FsWriteService = StubService;
+        type PlanCreateService = StubService;
+        type FsPatchService = StubService;
+        type FsReadService = StubService;
+        type ImageReadService = StubService;
+        type FsRemoveService = StubService;
+        type FsSearchService = StubService;
+        type FollowUpService = StubService;
+        type FsUndoService = StubService;
+        type NetFetchService = StubService;
+        type ShellService = StubService;
+        type McpService = MockMcpService;
+        type AuthService = StubService;
+        type AgentRegistry = MockAgentRegistry;
+        type CommandLoaderService = StubService;
+        type PolicyService = MockPolicyService;
+        type ProviderAuthService = StubService;
+        type WorkspaceService = StubService;
+        type SkillFetchService = StubService;
+
+        fn provider_service(&self) -> &Self::ProviderService {
+            &self.stub
+        }
+        fn config_service(&self) -> &Self::AppConfigService {
+            &self.stub
+        }
+        fn conversation_service(&self) -> &Self::ConversationService {
+            &self.stub
+        }
+        fn template_service(&self) -> &Self::TemplateService {
+            &self.stub
+        }
+        fn attachment_service(&self) -> &Self::AttachmentService {
+            &self.stub
+        }
+        fn file_discovery_service(&self) -> &Self::FileDiscoveryService {
+            &self.stub
+        }
+        fn mcp_config_manager(&self) -> &Self::McpConfigManager {
+            &self.stub
+        }
+        fn fs_create_service(&self) -> &Self::FsWriteService {
+            &self.stub
+        }
+        fn plan_create_service(&self) -> &Self::PlanCreateService {
+            &self.stub
+        }
+        fn fs_patch_service(&self) -> &Self::FsPatchService {
+            &self.stub
+        }
+        fn fs_read_service(&self) -> &Self::FsReadService {
+            &self.stub
+        }
+        fn image_read_service(&self) -> &Self::ImageReadService {
+            &self.stub
+        }
+        fn fs_remove_service(&self) -> &Self::FsRemoveService {
+            &self.stub
+        }
+        fn fs_search_service(&self) -> &Self::FsSearchService {
+            &self.stub
+        }
+        fn follow_up_service(&self) -> &Self::FollowUpService {
+            &self.stub
+        }
+        fn fs_undo_service(&self) -> &Self::FsUndoService {
+            &self.stub
+        }
+        fn net_fetch_service(&self) -> &Self::NetFetchService {
+            &self.stub
+        }
+        fn shell_service(&self) -> &Self::ShellService {
+            &self.stub
+        }
+        fn mcp_service(&self) -> &Self::McpService {
+            &self.mcp
+        }
+        fn custom_instructions_service(&self) -> &Self::CustomInstructionsService {
+            &self.stub
+        }
+        fn auth_service(&self) -> &Self::AuthService {
+            &self.stub
+        }
+        fn agent_registry(&self) -> &Self::AgentRegistry {
+            &self.agents
+        }
+        fn command_loader_service(&self) -> &Self::CommandLoaderService {
+            &self.stub
+        }
+        fn policy_service(&self) -> &Self::PolicyService {
+            &self.policy
+        }
+        fn provider_auth_service(&self) -> &Self::ProviderAuthService {
+            &self.stub
+        }
+        fn workspace_service(&self) -> &Self::WorkspaceService {
+            &self.stub
+        }
+        fn skill_fetch_service(&self) -> &Self::SkillFetchService {
+            &self.stub
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ProviderService for StubService {
+        async fn chat(
+            &self,
+            _model_id: &ModelId,
+            _context: Context,
+            _provider: Provider<Url>,
+        ) -> ResultStream<ChatCompletionMessage, anyhow::Error> {
+            unimplemented!()
+        }
+        async fn models(&self, _provider: Provider<Url>) -> anyhow::Result<Vec<Model>> {
+            unimplemented!()
+        }
+        async fn get_provider(&self, _id: ProviderId) -> anyhow::Result<Provider<Url>> {
+            unimplemented!()
+        }
+        async fn get_all_providers(&self) -> anyhow::Result<Vec<AnyProvider>> {
+            unimplemented!()
+        }
+        async fn upsert_credential(
+            &self,
+            _credential: forge_domain::AuthCredential,
+        ) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+        async fn remove_credential(&self, _id: &ProviderId) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+        async fn migrate_env_credentials(
+            &self,
+        ) -> anyhow::Result<Option<forge_domain::MigrationResult>> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl AppConfigService for StubService {
+        async fn get_session_config(&self) -> Option<forge_domain::ModelConfig> {
+            unimplemented!()
+        }
+        async fn get_commit_config(&self) -> anyhow::Result<Option<forge_domain::ModelConfig>> {
+            unimplemented!()
+        }
+        async fn get_suggest_config(&self) -> anyhow::Result<Option<forge_domain::ModelConfig>> {
+            unimplemented!()
+        }
+        async fn get_reasoning_effort(&self) -> anyhow::Result<Option<forge_domain::Effort>> {
+            unimplemented!()
+        }
+        async fn update_config(
+            &self,
+            _ops: Vec<forge_domain::ConfigOperation>,
+        ) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ConversationService for StubService {
+        async fn find_conversation(
+            &self,
+            _id: &ConversationId,
+        ) -> anyhow::Result<Option<Conversation>> {
+            unimplemented!()
+        }
+        async fn upsert_conversation(&self, _conversation: Conversation) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+        async fn modify_conversation<F, T>(&self, _id: &ConversationId, _f: F) -> anyhow::Result<T>
+        where
+            F: FnOnce(&mut Conversation) -> T + Send,
+            T: Send,
+        {
+            unimplemented!()
+        }
+        async fn get_conversations(
+            &self,
+            _limit: Option<usize>,
+        ) -> anyhow::Result<Option<Vec<Conversation>>> {
+            unimplemented!()
+        }
+        async fn last_conversation(&self) -> anyhow::Result<Option<Conversation>> {
+            unimplemented!()
+        }
+        async fn delete_conversation(
+            &self,
+            _conversation_id: &ConversationId,
+        ) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl TemplateService for StubService {
+        async fn register_template(&self, _path: PathBuf) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+        async fn render_template<V: serde::Serialize + Send + Sync>(
+            &self,
+            _template: Template<V>,
+            _object: &V,
+        ) -> anyhow::Result<String> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl AttachmentService for StubService {
+        async fn attachments(&self, _url: &str) -> anyhow::Result<Vec<Attachment>> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl CustomInstructionsService for StubService {
+        async fn get_custom_instructions(&self) -> Vec<String> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl FileDiscoveryService for StubService {
+        async fn collect_files(&self, _config: Walker) -> anyhow::Result<Vec<File>> {
+            unimplemented!()
+        }
+        async fn list_current_directory(&self) -> anyhow::Result<Vec<File>> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl McpConfigManager for StubService {
+        async fn read_mcp_config(&self, _scope: Option<&Scope>) -> anyhow::Result<McpConfig> {
+            unimplemented!()
+        }
+        async fn write_mcp_config(
+            &self,
+            _config: &McpConfig,
+            _scope: &Scope,
+        ) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+        async fn filter_trusted(&self, _raw: McpConfig) -> anyhow::Result<McpConfig> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl FsWriteService for StubService {
+        async fn write(
+            &self,
+            _path: String,
+            _content: String,
+            _overwrite: bool,
+        ) -> anyhow::Result<FsWriteOutput> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl PlanCreateService for StubService {
+        async fn create_plan(
+            &self,
+            _plan_name: String,
+            _version: String,
+            _content: String,
+        ) -> anyhow::Result<PlanCreateOutput> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl FsPatchService for StubService {
+        async fn patch(
+            &self,
+            _path: String,
+            _search: String,
+            _content: String,
+            _replace_all: bool,
+        ) -> anyhow::Result<PatchOutput> {
+            unimplemented!()
+        }
+        async fn multi_patch(
+            &self,
+            _path: String,
+            _edits: Vec<forge_domain::PatchEdit>,
+        ) -> anyhow::Result<PatchOutput> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl FsReadService for StubService {
+        async fn read(
+            &self,
+            _path: String,
+            _start_line: Option<u64>,
+            _end_line: Option<u64>,
+        ) -> anyhow::Result<ReadOutput> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ImageReadService for StubService {
+        async fn read_image(&self, _path: String) -> anyhow::Result<Image> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl FsRemoveService for StubService {
+        async fn remove(&self, _path: String) -> anyhow::Result<FsRemoveOutput> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl FsSearchService for StubService {
+        async fn search(
+            &self,
+            _params: forge_domain::FSSearch,
+        ) -> anyhow::Result<Option<SearchResult>> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl FollowUpService for StubService {
+        async fn follow_up(
+            &self,
+            _question: String,
+            _options: Vec<String>,
+            _multiple: Option<bool>,
+        ) -> anyhow::Result<Option<String>> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl FsUndoService for StubService {
+        async fn undo(&self, _path: String) -> anyhow::Result<FsUndoOutput> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl NetFetchService for StubService {
+        async fn fetch(&self, _url: String, _raw: Option<bool>) -> anyhow::Result<HttpResponse> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ShellService for StubService {
+        async fn execute(
+            &self,
+            _command: String,
+            _cwd: PathBuf,
+            _keep_ansi: bool,
+            _silent: bool,
+            _env_vars: Option<Vec<String>>,
+            _description: Option<String>,
+        ) -> anyhow::Result<ShellOutput> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl AuthService for StubService {
+        async fn user_info(&self, _api_key: &str) -> anyhow::Result<User> {
+            unimplemented!()
+        }
+        async fn user_usage(&self, _api_key: &str) -> anyhow::Result<UserUsage> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl CommandLoaderService for StubService {
+        async fn get_commands(&self) -> anyhow::Result<Vec<forge_domain::Command>> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ProviderAuthService for StubService {
+        async fn init_provider_auth(
+            &self,
+            _provider_id: ProviderId,
+            _method: AuthMethod,
+        ) -> anyhow::Result<AuthContextRequest> {
+            unimplemented!()
+        }
+        async fn complete_provider_auth(
+            &self,
+            _provider_id: ProviderId,
+            _context: AuthContextResponse,
+            _timeout: Duration,
+        ) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+        async fn refresh_provider_credential(
+            &self,
+            _provider: Provider<Url>,
+        ) -> anyhow::Result<Provider<Url>> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl WorkspaceService for StubService {
+        async fn sync_workspace(
+            &self,
+            _path: PathBuf,
+        ) -> anyhow::Result<forge_stream::MpscStream<anyhow::Result<SyncProgress>>> {
+            unimplemented!()
+        }
+        async fn query_workspace(
+            &self,
+            _path: PathBuf,
+            _params: SearchParams<'_>,
+        ) -> anyhow::Result<Vec<Node>> {
+            unimplemented!()
+        }
+        async fn list_workspaces(&self) -> anyhow::Result<Vec<WorkspaceInfo>> {
+            unimplemented!()
+        }
+        async fn get_workspace_info(
+            &self,
+            _path: PathBuf,
+        ) -> anyhow::Result<Option<WorkspaceInfo>> {
+            unimplemented!()
+        }
+        async fn delete_workspace(&self, _workspace_id: &WorkspaceId) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+        async fn delete_workspaces(&self, _workspace_ids: &[WorkspaceId]) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+        async fn is_indexed(&self, _path: &Path) -> anyhow::Result<bool> {
+            unimplemented!()
+        }
+        async fn get_workspace_status(&self, _path: PathBuf) -> anyhow::Result<Vec<FileStatus>> {
+            unimplemented!()
+        }
+        async fn is_authenticated(&self) -> anyhow::Result<bool> {
+            unimplemented!()
+        }
+        async fn init_auth_credentials(&self) -> anyhow::Result<WorkspaceAuth> {
+            unimplemented!()
+        }
+        async fn init_workspace(&self, _path: PathBuf) -> anyhow::Result<WorkspaceId> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl SkillFetchService for StubService {
+        async fn fetch_skill(&self, _skill_name: String) -> anyhow::Result<forge_domain::Skill> {
+            unimplemented!()
+        }
+        async fn list_skills(&self) -> anyhow::Result<Vec<forge_domain::Skill>> {
+            unimplemented!()
+        }
+    }
+
+    fn fixture_agent_with_mcp() -> Agent {
+        Agent::new(
+            AgentId::new("test_agent"),
+            ProviderId::ANTHROPIC,
+            ModelId::new("claude-3-5-sonnet-20241022"),
+        )
+        .tools(vec![ToolName::new("mcp_*")])
+    }
+
+    fn fixture_mcp_call(name: &str) -> ToolCallFull {
+        ToolCallFull {
+            name: ToolName::new(name),
+            call_id: None,
+            arguments: ToolCallArguments::from_json("{}"),
+            thought_signature: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn test_mcp_tool_denied_in_restricted_mode() {
+        let services = Arc::new(MockServices::new(
+            true,
+            false,
+            "mcp_github_tool_create_issue",
+        ));
+        let fixture = ToolRegistry::new(services.clone());
+        let agent = fixture_agent_with_mcp();
+        let context = ToolCallContext::new(Metrics::default());
+
+        let actual = fixture
+            .call(
+                &agent,
+                &context,
+                fixture_mcp_call("mcp_github_tool_create_issue"),
+            )
+            .await;
+
+        assert_eq!(services.mcp.executions.load(Ordering::SeqCst), 0);
+        let checked = services.policy.checked_operations.lock().await.clone();
+        let expected = vec![PermissionOperation::Mcp {
+            tool: "mcp_github_tool_create_issue".to_string(),
+            cwd: PathBuf::from("/workspace/project"),
+            message: "Execute MCP tool: mcp_github_tool_create_issue".to_string(),
+        }];
+        assert_eq!(checked, expected);
+        let text = actual
+            .output
+            .values
+            .first()
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        assert!(
+            text.contains("permission_denied"),
+            "Expected permission_denied output, got: {text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_mcp_tool_claude_code_alias_uses_canonical_name_in_policy_check() {
+        let services = Arc::new(MockServices::new(
+            true,
+            false,
+            "mcp_github_tool_create_issue",
+        ));
+        let fixture = ToolRegistry::new(services.clone());
+        let agent = fixture_agent_with_mcp();
+        let context = ToolCallContext::new(Metrics::default());
+
+        let actual = fixture
+            .call(
+                &agent,
+                &context,
+                fixture_mcp_call("mcp__github__create_issue"),
+            )
+            .await;
+
+        assert_eq!(services.mcp.executions.load(Ordering::SeqCst), 0);
+        let checked = services.policy.checked_operations.lock().await.clone();
+        let expected = vec![PermissionOperation::Mcp {
+            tool: "mcp_github_tool_create_issue".to_string(),
+            cwd: PathBuf::from("/workspace/project"),
+            message: "Execute MCP tool: mcp_github_tool_create_issue".to_string(),
+        }];
+        assert_eq!(checked, expected);
+        let text = actual
+            .output
+            .values
+            .first()
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        assert!(
+            text.contains("permission_denied"),
+            "Expected permission_denied output, got: {text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_shell_tool_passes_effective_input_cwd_to_policy_service() {
+        let services = Arc::new(MockServices::new(
+            true,
+            false,
+            "mcp_github_tool_create_issue",
+        ));
+        let fixture = ToolRegistry::new(services.clone());
+        let agent = Agent::new(
+            AgentId::new("test_agent"),
+            ProviderId::ANTHROPIC,
+            ModelId::new("claude-3-5-sonnet-20241022"),
+        )
+        .tools(vec![ToolName::new("shell")]);
+        let context = ToolCallContext::new(Metrics::default());
+        let shell_call = ToolCallFull {
+            name: ToolName::new("shell"),
+            call_id: None,
+            arguments: ToolCallArguments::from_json(
+                r#"{"command": "git status", "cwd": "../outside"}"#,
+            ),
+            thought_signature: None,
+        };
+
+        let actual = fixture.call(&agent, &context, shell_call).await;
+
+        let checked = services.policy.checked_operations.lock().await.clone();
+        let expected = vec![PermissionOperation::Execute {
+            command: "git status".to_string(),
+            cwd: PathBuf::from("/workspace/outside"),
+        }];
+        assert_eq!(checked, expected);
+        let text = actual
+            .output
+            .values
+            .first()
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        assert!(
+            text.contains("permission_denied"),
+            "Expected permission_denied output, got: {text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_mcp_tool_allowed_in_restricted_mode_after_policy_check() {
+        let services = Arc::new(MockServices::new(
+            true,
+            true,
+            "mcp_github_tool_create_issue",
+        ));
+        let fixture = ToolRegistry::new(services.clone());
+        let agent = fixture_agent_with_mcp();
+        let context = ToolCallContext::new(Metrics::default());
+
+        let actual = fixture
+            .call(
+                &agent,
+                &context,
+                fixture_mcp_call("mcp_github_tool_create_issue"),
+            )
+            .await;
+
+        assert_eq!(services.policy.checked_operations.lock().await.len(), 1);
+        assert_eq!(services.mcp.executions.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            actual.output.values.first().and_then(|v| v.as_str()),
+            Some("mcp executed")
+        );
+    }
+
+    #[tokio::test]
+    async fn test_mcp_tool_bypasses_policy_when_not_restricted() {
+        let services = Arc::new(MockServices::new(
+            false,
+            false,
+            "mcp_github_tool_create_issue",
+        ));
+        let fixture = ToolRegistry::new(services.clone());
+        let agent = fixture_agent_with_mcp();
+        let context = ToolCallContext::new(Metrics::default());
+
+        let actual = fixture
+            .call(
+                &agent,
+                &context,
+                fixture_mcp_call("mcp_github_tool_create_issue"),
+            )
+            .await;
+
+        assert_eq!(services.policy.checked_operations.lock().await.len(), 0);
+        assert_eq!(services.mcp.executions.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            actual.output.values.first().and_then(|v| v.as_str()),
+            Some("mcp executed")
+        );
+    }
 }
