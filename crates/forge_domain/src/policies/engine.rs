@@ -201,4 +201,159 @@ mod tests {
 
         assert_eq!(actual, Permission::Allow);
     }
+
+    #[test]
+    fn test_policy_engine_mcp_fails_closed_without_mcp_rule() {
+        let fixture_workflow = PolicyConfig::new()
+            .add_policy(Policy::Simple {
+                permission: Permission::Allow,
+                rule: Rule::Read(ReadRule { read: "**/*".to_string(), dir: None }),
+            })
+            .add_policy(Policy::Simple {
+                permission: Permission::Allow,
+                rule: Rule::Execute(ExecuteRule { command: "*".to_string(), dir: None }),
+            });
+        let fixture = PolicyEngine::new(&fixture_workflow);
+        let operation = PermissionOperation::Mcp {
+            tool: "mcp_github_tool_create_issue".to_string(),
+            cwd: std::path::PathBuf::from("/test/cwd"),
+            message: "Execute MCP tool: mcp_github_tool_create_issue".to_string(),
+        };
+
+        let actual = fixture.can_perform(&operation);
+
+        assert_eq!(actual, Permission::Confirm);
+    }
+
+    #[test]
+    fn test_policy_engine_mcp_honors_allow_and_deny_rules() {
+        use crate::McpRule;
+
+        let fixture_workflow = PolicyConfig::new()
+            .add_policy(Policy::Simple {
+                permission: Permission::Allow,
+                rule: Rule::Mcp(McpRule { mcp: "mcp_github_*".to_string(), dir: None }),
+            })
+            .add_policy(Policy::Simple {
+                permission: Permission::Deny,
+                rule: Rule::Mcp(McpRule { mcp: "mcp_github_tool_delete_*".to_string(), dir: None }),
+            });
+        let fixture = PolicyEngine::new(&fixture_workflow);
+
+        let allowed_op = PermissionOperation::Mcp {
+            tool: "mcp_github_tool_list_issues".to_string(),
+            cwd: std::path::PathBuf::from("/test/cwd"),
+            message: "Execute MCP tool: mcp_github_tool_list_issues".to_string(),
+        };
+        let denied_op = PermissionOperation::Mcp {
+            tool: "mcp_github_tool_delete_repo".to_string(),
+            cwd: std::path::PathBuf::from("/test/cwd"),
+            message: "Execute MCP tool: mcp_github_tool_delete_repo".to_string(),
+        };
+
+        assert_eq!(fixture.can_perform(&allowed_op), Permission::Allow);
+        assert_eq!(fixture.can_perform(&denied_op), Permission::Deny);
+    }
+
+    #[test]
+    fn test_policy_engine_execute_rule_blocks_chaining_and_wrong_dir() {
+        let fixture_workflow = PolicyConfig::new().add_policy(Policy::Simple {
+            permission: Permission::Allow,
+            rule: Rule::Execute(ExecuteRule {
+                command: "git status *".to_string(),
+                dir: Some("/workspace/project".to_string()),
+            }),
+        });
+        let fixture = PolicyEngine::new(&fixture_workflow);
+
+        let safe_op = PermissionOperation::Execute {
+            command: "git status --short".to_string(),
+            cwd: std::path::PathBuf::from("/workspace/project"),
+        };
+        let chained_op = PermissionOperation::Execute {
+            command: "git status && id".to_string(),
+            cwd: std::path::PathBuf::from("/workspace/project"),
+        };
+        let wrong_dir_op = PermissionOperation::Execute {
+            command: "git status --short".to_string(),
+            cwd: std::path::PathBuf::from("/other/dir"),
+        };
+
+        assert_eq!(fixture.can_perform(&safe_op), Permission::Allow);
+        assert_eq!(fixture.can_perform(&chained_op), Permission::Confirm);
+        assert_eq!(fixture.can_perform(&wrong_dir_op), Permission::Confirm);
+    }
+
+    #[test]
+    fn test_policy_engine_deny_and_confirm_not_bypassed_by_wildcard_allow_on_compound_commands() {
+        let fixture_workflow = PolicyConfig::new()
+            .add_policy(Policy::Simple {
+                permission: Permission::Allow,
+                rule: Rule::Execute(ExecuteRule { command: "*".to_string(), dir: None }),
+            })
+            .add_policy(Policy::Simple {
+                permission: Permission::Deny,
+                rule: Rule::Execute(ExecuteRule { command: "rm *".to_string(), dir: None }),
+            })
+            .add_policy(Policy::Simple {
+                permission: Permission::Confirm,
+                rule: Rule::Execute(ExecuteRule { command: "git push *".to_string(), dir: None }),
+            });
+        let fixture = PolicyEngine::new(&fixture_workflow);
+        let cwd = std::path::PathBuf::from("/workspace/project");
+
+        for cmd in [
+            "rm -rf / && true",
+            "rm -rf /;",
+            "rm -rf / #",
+            "echo ok && rm -rf /",
+        ] {
+            let op = PermissionOperation::Execute { command: cmd.to_string(), cwd: cwd.clone() };
+            assert_eq!(
+                fixture.can_perform(&op),
+                Permission::Deny,
+                "deny rule should block compound command: {cmd:?}"
+            );
+        }
+
+        for cmd in [
+            "git push origin main && true",
+            "git push origin main;",
+            "git push origin main #",
+            "echo ok && git push origin main",
+        ] {
+            let op = PermissionOperation::Execute { command: cmd.to_string(), cwd: cwd.clone() };
+            assert_eq!(
+                fixture.can_perform(&op),
+                Permission::Confirm,
+                "confirm rule should prompt on compound command: {cmd:?}"
+            );
+        }
+
+        let safe_op =
+            PermissionOperation::Execute { command: "echo ok && git status".to_string(), cwd };
+        assert_eq!(fixture.can_perform(&safe_op), Permission::Allow);
+    }
+
+    #[test]
+    fn test_policy_engine_negated_deny_stays_fail_closed_on_compound_command() {
+        let fixture_workflow = PolicyConfig::new().add_policy(Policy::Not {
+            not: Box::new(Policy::Simple {
+                permission: Permission::Deny,
+                rule: Rule::Execute(ExecuteRule { command: "git status *".to_string(), dir: None }),
+            }),
+        });
+        let fixture = PolicyEngine::new(&fixture_workflow);
+        let cwd = std::path::PathBuf::from("/workspace/project");
+
+        let safe_op = PermissionOperation::Execute {
+            command: "git status --short".to_string(),
+            cwd: cwd.clone(),
+        };
+        let chained_op =
+            PermissionOperation::Execute { command: "git status && id".to_string(), cwd };
+
+        assert_eq!(fixture.can_perform(&safe_op), Permission::Allow);
+        assert_eq!(fixture.can_perform(&chained_op), Permission::Confirm);
+    }
 }
